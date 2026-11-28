@@ -63,6 +63,44 @@ Të tre skenarët dhanë rezultatet e pritshme. U verifikua edhe shfaqja e mesaz
 
 **Statusi: Implementuar dhe verifikuar funksionalisht me të dhëna sintetike të ruajtura në Supabase.**
 
+### J6 — Kufizimi i privilegjeve në databazë
+
+Migrimi u provua me sukses brenda një transaksioni që përfundoi me `ROLLBACK`. Më pas u aplikua përfundimisht në databazën e projektit në Supabase (PostgreSQL **17.11**).
+
+Numri i privilegjeve efektive në nivel tabele për rolet `anon` dhe `authenticated` u ul nga **32 në 5**. Të **32 nga 32** kontrollet e privilegjeve efektive përputheshin me konfigurimin e pritur. Të katër politikat ekzistuese RLS mbetën të pandryshuara.
+
+| Tabela | `anon` | `authenticated` |
+|---|---|---|
+| `investment_requests` | Asnjë privilegj | `SELECT`, `INSERT`, `UPDATE` |
+| `parcels` | `SELECT` | `SELECT` |
+
+Skedarët e referencës janë [migrimi i privilegjeve](supabase/migrations/20261128000000_restrict_land_table_privileges.sql) dhe [kontrollet SQL vetëm për lexim](supabase/verify_land_table_privileges.sql).
+
+#### Testet e autorizimit në SQL
+
+Kaluan **9 nga 9** teste.
+
+1. Qasja anonime te kërkesat për investim u refuzua.
+2. Qasja anonime te parcelat demo u lejua dhe u shfaqën 5 parcela demo.
+3. Përditësimi i një parcele nga roli anonim u refuzua.
+4. Përditësimi i një parcele nga roli i autentikuar u refuzua.
+5. Përdoruesi A pa 5 kërkesa të veta dhe 0 kërkesa të paautorizuara.
+6. Përdoruesi B pa 1 kërkesë të vetën dhe 0 kërkesa të paautorizuara.
+7. Përpjekja për të përditësuar kërkesën e një përdoruesi tjetër preku 0 rreshta.
+8. RLS refuzoi transferimin e paautorizuar të pronësisë së një kërkese.
+9. RLS refuzoi krijimin e një kërkese në emër të një përdoruesi tjetër.
+
+#### Testimi i regresionit në Android
+
+Kaluan **10 nga 10** kontrolle në telefon fizik Android. Ato mbuluan autentikimin, kërkimin e parcelave, krijimin e kërkesave, historikun e kërkesave, daljen nga llogaria, izolimin ndërmjet përdoruesve dhe ruajtjen e sesionit.
+
+#### Kufizimet e verifikimit
+
+- Gjashtë kërkesa ekzistuese kanë `pronari_id` me vlerë `NULL`. Origjina e tyre mbetet e paverifikuar. Këto kërkesa duhen ruajtur pa ndërhyrje.
+- Testet SQL simuluan rolet e databazës dhe pretendimet e identitetit në JWT. Kërkesat reale HTTP ishin jashtë fushës së këtyre testeve.
+- Dukshmëria e parcelave jo-demo mbetet e paverifikuar me një rekord të njohur jo-demo.
+- Verifikimi mbuloi ndryshimin e privilegjeve dhe sjelljet e mësipërme. Një audit i plotë i sigurisë mbetet jashtë kësaj faze.
+
 ## 2. Kontributi i AI Agent
 
 Për implementimin është përdorur **Codex** si AI coding assistant.
@@ -93,11 +131,8 @@ Implementimi është kontrolluar përmes TypeScript type checking dhe testimit m
 - `minimum_area` përdoret për filtrimin e parcelave, por nuk ruhet në tabelën `investment_requests`.
 - Parcelat janë sintetike, megjithëse lexohen nga Supabase.
 - `suitability_score` është ilustrues dhe nuk përfaqëson analizë reale investimi.
-- Politikat aktuale RLS nuk sigurojnë izolim të të dhënave ndërmjet përdoruesve.
-- Supabase Authentication dhe politikat RLS specifike për përdoruesit nuk janë implementuar ende.
 
 ## 5. Hapat e ardhshëm
 
 1. Përmirësimi i modelit të të dhënave për MVP.
-2. Implementimi i Supabase Authentication dhe izolimit të të dhënave.
-3. Integrimi i të dhënave të dokumentuara dhe të verifikueshme për parcelat.
+2. Integrimi i të dhënave të dokumentuara dhe të verifikueshme për parcelat.
