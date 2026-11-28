@@ -14,19 +14,26 @@ import {
   View,
 } from 'react-native';
 import { supabase } from "./src/lib/supabase";
+import { rankParcels, type RankedParcel } from './src/lib/scoring/evaluate';
+import {
+  BLOCKING_REASON_LABELS,
+  LEGAL_VERIFICATION_NOTE,
+  STATUS_LABELS,
+  WARNING_REASON_LABELS,
+} from './src/lib/scoring/messages';
+import type { InvestmentType, Parcel } from './src/lib/scoring/types';
 
-type InvestmentType = 'Residential' | 'Commercial' | 'Business';
-
-type Parcel = {
-  id: string;
-  name: string;
-  location: string;
-  area_m2: number;
-  price_eur: number;
-  suitability_score: number;
-  is_demo: boolean;
-  created_at: string;
-};
+/** Columns needed by the scoring model (KRITERET.md, src/lib/scoring/types.ts). */
+const PARCEL_COLUMNS = [
+  'id', 'name', 'location', 'area_m2', 'price_eur', 'is_demo',
+  'zoning', 'road_access', 'road_ownership',
+  'has_water', 'has_electricity', 'has_sewage',
+  'building_coefficient',
+  'distance_center_km', 'distance_essential_services_km', 'distance_public_transport_km',
+  'slope_percentage', 'noise_level',
+  'ownership_status', 'has_legal_encumbrance', 'flood_risk', 'environmental_risk',
+  'source', 'verification_status',
+].join(', ');
 
 type InvestmentRequest = {
   id: string;
@@ -39,7 +46,7 @@ type InvestmentRequest = {
 const INVESTMENT_TYPES: { name: InvestmentType; icon: string }[] = [
   { name: 'Residential', icon: '⌂' },
   { name: 'Commercial', icon: '▦' },
-  { name: 'Business', icon: '↗' },
+  { name: 'Industrial', icon: '▤' },
 ];
 
 const LOCATIONS = ['Mitrovica', 'Prishtina', 'Peja'];
@@ -82,7 +89,7 @@ function InvestmentApp() {
   const [requestsError, setRequestsError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [formMessage, setFormMessage] = useState<string | null>(null);
-  const [parcels, setParcels] = useState<Parcel[]>([]);
+  const [rankedParcels, setRankedParcels] = useState<RankedParcel[]>([]);
   const [isLoadingParcels, setIsLoadingParcels] = useState(false);
   const [parcelsError, setParcelsError] = useState<string | null>(null);
 
@@ -118,14 +125,11 @@ function InvestmentApp() {
 
     const { data, error } = await supabase
       .from('parcels')
-      .select(
-        'id, name, location, area_m2, price_eur, suitability_score, is_demo, created_at'
-      )
+      .select(PARCEL_COLUMNS)
       .eq('location', location)
       .gte('area_m2', minimumAreaValue)
       .lte('price_eur', maximumBudgetValue)
-      .eq('is_demo', true)
-      .order('created_at', { ascending: false });
+      .eq('is_demo', true);
 
     if (error) {
       setParcelsError(error.message);
@@ -133,7 +137,15 @@ function InvestmentApp() {
       return;
     }
 
-    setParcels(data ?? []);
+    // The scoring model evaluates and ranks the parcels (KRITERET.md).
+    setRankedParcels(
+      rankParcels((data ?? []) as unknown as Parcel[], {
+        investmentType,
+        location,
+        minAreaM2: minimumAreaValue,
+        maxBudgetEur: maximumBudgetValue,
+      })
+    );
     setIsLoadingParcels(false);
   };
 
@@ -166,6 +178,7 @@ function InvestmentApp() {
       investment_type: investmentType,
       location,
       budget_eur: budget,
+      min_area_m2: area,
     });
 
     setFormMessage(
@@ -180,6 +193,13 @@ function InvestmentApp() {
       await fetchRequests();
     }
   };
+
+  const recommendedParcels = rankedParcels.filter(
+    ({ result }) => result.status !== 'ineligible'
+  );
+  const notMatchingParcels = rankedParcels.filter(
+    ({ result }) => result.status === 'ineligible'
+  );
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -357,7 +377,7 @@ function InvestmentApp() {
               <Text style={styles.findButtonArrow}>→</Text>
             </Pressable>
             <Text style={styles.buttonNote}>
-              The minimum area is used for the demo search and is not saved.
+              Parcels are scored with the documented criteria (KRITERET.md).
             </Text>
             {formMessage && (
               <Text style={styles.formMessage}>{formMessage}</Text>
@@ -377,13 +397,10 @@ function InvestmentApp() {
               </View>
               <Text style={styles.resultsDescription}>
                 {investmentType} · {location}
-                {'\n'}These synthetic examples and scores are for demonstration
-                only, not verified investment assessments.
+                {'\n'}Synthetic demo parcels ranked by suitability for this
+                investment. Scores are indicative, not verified assessments.
               </Text>
-              <Text style={styles.resultsDescription}>
-                Filtered demo records loaded from Supabase. Suitability scores
-                are illustrative only and are not verified assessments.
-              </Text>
+              <Text style={styles.legalNote}>{LEGAL_VERIFICATION_NOTE}</Text>
               {isLoadingParcels && (
                 <Text style={styles.stateText}>Loading parcel results...</Text>
               )}
@@ -399,12 +416,20 @@ function InvestmentApp() {
                   </Pressable>
                 </View>
               )}
-              {!isLoadingParcels && !parcelsError && parcels.length === 0 && (
+              {!isLoadingParcels && !parcelsError && rankedParcels.length === 0 && (
                 <Text style={styles.stateText}>
                   No demo parcels match these criteria.
                 </Text>
               )}
-              {!isLoadingParcels && !parcelsError && parcels.map((parcel) => (
+              {!isLoadingParcels &&
+                !parcelsError &&
+                rankedParcels.length > 0 &&
+                recommendedParcels.length === 0 && (
+                  <Text style={styles.stateText}>
+                    None of the matching parcels allow this type of investment.
+                  </Text>
+                )}
+              {!isLoadingParcels && !parcelsError && recommendedParcels.map(({ parcel, result }) => (
                 <View key={parcel.id} style={styles.parcelCard}>
                   <View style={styles.parcelTopRow}>
                     <View style={styles.parcelPin}>
@@ -417,12 +442,34 @@ function InvestmentApp() {
                       </Text>
                     </View>
                     <View style={styles.demoScore}>
-                      <Text style={styles.demoScoreNumber}>
-                        {parcel.suitability_score}
-                      </Text>
-                      <Text style={styles.demoScoreLabel}>DEMO SCORE</Text>
+                      <Text style={styles.demoScoreNumber}>{result.score}</Text>
+                      <Text style={styles.demoScoreLabel}>SUITABILITY</Text>
                     </View>
                   </View>
+                  <View
+                    style={[
+                      styles.statusBadge,
+                      result.status === 'eligible'
+                        ? styles.statusBadgeEligible
+                        : styles.statusBadgeWarning,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.statusBadgeText,
+                        result.status === 'eligible'
+                          ? styles.statusBadgeTextEligible
+                          : styles.statusBadgeTextWarning,
+                      ]}
+                    >
+                      {STATUS_LABELS[result.status]}
+                    </Text>
+                  </View>
+                  {result.warnings.map((warning) => (
+                    <Text key={warning} style={styles.warningText}>
+                      ⚠ {WARNING_REASON_LABELS[warning]}
+                    </Text>
+                  ))}
                   <View style={styles.parcelDivider} />
                   <View style={styles.parcelDetails}>
                     <View>
@@ -437,12 +484,35 @@ function InvestmentApp() {
                         €{parcel.price_eur.toLocaleString()}
                       </Text>
                     </View>
-                    <Text style={styles.scoreDisclaimer}>
-                      Score is illustrative only
-                    </Text>
+                    <View>
+                      <Text style={styles.detailLabel}>DATA COVERAGE</Text>
+                      <Text style={styles.detailValue}>{result.dataCoverage}%</Text>
+                    </View>
                   </View>
                 </View>
               ))}
+              {!isLoadingParcels && !parcelsError && notMatchingParcels.length > 0 && (
+                <View style={styles.notMatchingSection}>
+                  <Text style={styles.resultsEyebrow}>NOT A MATCH</Text>
+                  <Text style={styles.notMatchingTitle}>
+                    Not suitable for {investmentType.toLowerCase()} investment
+                  </Text>
+                  {notMatchingParcels.map(({ parcel, result }) => (
+                    <View key={parcel.id} style={styles.notMatchingCard}>
+                      <Text style={styles.notMatchingName}>{parcel.name}</Text>
+                      <Text style={styles.notMatchingDetails}>
+                        {parcel.area_m2.toLocaleString()} m² · €
+                        {parcel.price_eur.toLocaleString()}
+                      </Text>
+                      {result.blockingReasons.map((reason) => (
+                        <Text key={reason} style={styles.notMatchingReason}>
+                          ✕ {BLOCKING_REASON_LABELS[reason]}
+                        </Text>
+                      ))}
+                    </View>
+                  ))}
+                </View>
+              )}
             </View>
           )}
 
@@ -954,6 +1024,76 @@ logoutText: {
     color: COLORS.muted,
     fontSize: 12,
     lineHeight: 18,
+  },
+  legalNote: {
+    color: COLORS.muted,
+    fontSize: 10,
+    lineHeight: 15,
+    fontStyle: 'italic',
+    marginBottom: 13,
+  },
+  statusBadge: {
+    alignSelf: 'flex-start',
+    borderRadius: 20,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    marginTop: 10,
+  },
+  statusBadgeEligible: {
+    backgroundColor: COLORS.greenSoft,
+  },
+  statusBadgeWarning: {
+    backgroundColor: '#FFF5E7',
+  },
+  statusBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  statusBadgeTextEligible: {
+    color: '#267554',
+  },
+  statusBadgeTextWarning: {
+    color: '#A66D19',
+  },
+  warningText: {
+    color: '#8A5A12',
+    fontSize: 11,
+    lineHeight: 16,
+    marginTop: 6,
+  },
+  notMatchingSection: {
+    marginTop: 18,
+  },
+  notMatchingTitle: {
+    color: COLORS.navy,
+    fontSize: 15,
+    fontWeight: '700',
+    marginBottom: 10,
+  },
+  notMatchingCard: {
+    backgroundColor: '#FAFBFC',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.line,
+    padding: 12,
+    marginBottom: 8,
+  },
+  notMatchingName: {
+    color: COLORS.text,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  notMatchingDetails: {
+    color: COLORS.muted,
+    fontSize: 11,
+    marginTop: 3,
+  },
+  notMatchingReason: {
+    color: '#B34747',
+    fontSize: 11,
+    lineHeight: 16,
+    marginTop: 6,
   },
   errorText: {
     color: '#B34747',
