@@ -10,9 +10,10 @@ Land Intelligence Kosovo is a university semester project built with Expo, React
 
 ## Prototype limitations
 
-- The minimum area (`minimum_area`) is used for search and is not persisted in `investment_requests`.
-- Parcel records are synthetic examples stored in Supabase.
-- The stored `suitability_score` is illustrative. It does not represent a calculated or verified investment assessment.
+- The app uses minimum area for search and does not yet save it to `investment_requests.min_area_m2`.
+- All parcel data and scoring attributes are synthetic.
+- Dynamic scoring and eligibility classification are awaiting app integration. Legacy `suitability_score` values are illustrative, and new parcels with a `NULL` score may display an empty **DEMO SCORE** badge.
+- The database accepts `Industrial`, but the current UI still offers `Business` and has no `Industrial` option.
 
 ## Run on Android with Expo Go
 
@@ -77,6 +78,28 @@ All **10 of 10** checks passed on a physical Android device. They covered authen
 - SQL authorization tests used simulated database roles and JWT claims. HTTP request testing was outside their scope.
 - Visibility of non-demo parcels has yet to be tested independently with a known non-demo record.
 - The J6 review covered the targeted grant changes and the authorization and regression checks above. A comprehensive security audit was outside its scope.
+
+## Parcel scoring schema and synthetic dataset
+
+The [schema migration](supabase/migrations/20261128150000_add_parcel_scoring_attributes.sql) added 18 scoring-related attributes to `public.parcels` and validation constraints for the new fields. It made the legacy `suitability_score` nullable and added nullable `min_area_m2` to `public.investment_requests`. The investment type constraint accepts `Industrial` and temporarily retains `Business` for backward compatibility.
+
+The [dataset migration](supabase/migrations/20261128150100_seed_demo_parcels_for_scoring.sql) enriched the 5 existing synthetic parcels and inserted 16 more.
+
+| Verification | Result |
+| --- | --- |
+| Transactional migration and rollback | PASS |
+| Constraint tests | 16/16 passed |
+| Permanent application through Supabase SQL Editor | PASS |
+| Parcel count and distribution | 21 synthetic parcels. Mitrovica 8, Prishtina 7, Peja 6. |
+| Column counts | 26 in `parcels` and 7 in `investment_requests` |
+| Legacy scores | 16 parcels with `NULL` `suitability_score` |
+| Existing investment requests | All 16 preserved by count and category |
+| Effective table privilege checks | 32/32 passed, with 5 allowed and 27 denied |
+| Explicit column ACLs | 0 |
+| Row-level security | Enabled on both tables, with all four existing policies preserved |
+| Physical Android regression via Expo Go | 10/10 passed, confirmed by the developer |
+
+The team applied the migrations manually through Supabase SQL Editor. The recorded results cover that application method and do not establish Supabase CLI migration history. The verification covered the migration and regression checks above. A comprehensive security audit was outside its scope.
 
 ## Development roadmap
 

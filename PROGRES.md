@@ -101,6 +101,28 @@ Kaluan **10 nga 10** kontrolle në telefon fizik Android. Ato mbuluan autentikim
 - Dukshmëria e parcelave jo-demo mbetet e paverifikuar me një rekord të njohur jo-demo.
 - Verifikimi mbuloi ndryshimin e privilegjeve dhe sjelljet e mësipërme. Një audit i plotë i sigurisë mbetet jashtë kësaj faze.
 
+### Skema e vlerësimit dhe të dhënat sintetike
+
+[Migrimi i skemës](supabase/migrations/20261128150000_add_parcel_scoring_attributes.sql) shtoi 18 atribute që lidhen me vlerësimin në `public.parcels` dhe kufizime për validimin e fushave të reja. Kolona ekzistuese `suitability_score` tani lejon `NULL`, ndërsa në `public.investment_requests` u shtua kolona `min_area_m2`, e cila gjithashtu lejon `NULL`. Kufizimi për llojin e investimit pranon kategorinë `Industrial` dhe ruan përkohësisht `Business` për përputhshmëri me versionet ekzistuese.
+
+[Migrimi i të dhënave](supabase/migrations/20261128150100_seed_demo_parcels_for_scoring.sql) plotësoi atributet e 5 parcelave sintetike ekzistuese dhe shtoi 16 parcela të reja sintetike.
+
+| Kontrolli | Rezultati |
+| --- | --- |
+| Prova e migrimeve brenda transaksionit me `ROLLBACK` | Kaloi |
+| Testet e kufizimeve | Kaluan 16 nga 16 |
+| Aplikimi përfundimtar përmes Supabase SQL Editor | Kaloi |
+| Numri dhe shpërndarja e parcelave | 21 parcela sintetike. Mitrovicë 8, Prishtinë 7, Pejë 6. |
+| Numri i kolonave | 26 në `parcels` dhe 7 në `investment_requests` |
+| Pikët ekzistuese | 16 parcela me `suitability_score` me vlerë `NULL` |
+| Kërkesat ekzistuese për investim | U ruajtën të 16 kërkesat sipas numrit dhe kategorisë |
+| Privilegjet efektive në nivel tabele | Kaluan 32 nga 32 kontrolle, me 5 privilegje të lejuara dhe 27 të mohuara |
+| Lejet e shprehura në nivel kolone (ACL) | 0 |
+| RLS | Mbeti aktiv në të dyja tabelat dhe u ruajtën të katër politikat ekzistuese |
+| Testimi i regresionit në telefon fizik Android përmes Expo Go | Kaluan 10 nga 10 kontrolle, të konfirmuara nga zhvilluesi |
+
+Migrimet u aplikuan manualisht përmes Supabase SQL Editor. Rezultatet e dokumentuara vlejnë për këtë mënyrë aplikimi dhe nuk konfirmojnë historikun e migrimeve në Supabase CLI. Verifikimi mbuloi migrimet dhe kontrollet e regresionit të listuara më sipër. Një audit i plotë i sigurisë ishte jashtë fushës së këtij verifikimi.
+
 ## 2. Kontributi i AI Agent
 
 Për implementimin është përdorur **Codex** si AI coding assistant.
@@ -128,9 +150,10 @@ Implementimi është kontrolluar përmes TypeScript type checking dhe testimit m
 
 ## 4. Kufizimet aktuale
 
-- `minimum_area` përdoret për filtrimin e parcelave, por nuk ruhet në tabelën `investment_requests`.
-- Parcelat janë sintetike, megjithëse lexohen nga Supabase.
-- `suitability_score` është ilustrues dhe nuk përfaqëson analizë reale investimi.
+- Aplikacioni e përdor sipërfaqen minimale për filtrim. Ruajtja e saj në `investment_requests.min_area_m2` mbetet për t'u integruar.
+- Të gjitha të dhënat dhe atributet e vlerësimit të parcelave janë sintetike.
+- Llogaritja dinamike e pikëve dhe klasifikimi i pranueshmërisë ende nuk janë integruar. Vlerat ekzistuese të `suitability_score` janë ilustruese. Parcelat e reja me vlerë `NULL` mund të shfaqin etiketën **DEMO SCORE** pa pikë.
+- Kategoria `Industrial` pranohet nga databaza. Ndërfaqja aktuale ende ofron `Business` dhe nuk ofron `Industrial`.
 
 ## 5. Hapat e ardhshëm
 
