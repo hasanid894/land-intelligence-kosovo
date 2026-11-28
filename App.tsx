@@ -1,5 +1,6 @@
 import type { Session } from '@supabase/supabase-js';
 import AuthScreen from './src/components/AuthScreen';
+import ParcelAnalysis from './src/components/ParcelAnalysis';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import {
@@ -90,6 +91,8 @@ function InvestmentApp() {
   const [isSaving, setIsSaving] = useState(false);
   const [formMessage, setFormMessage] = useState<string | null>(null);
   const [rankedParcels, setRankedParcels] = useState<RankedParcel[]>([]);
+  // Temporary: the analysis opens inside the card until navigation is added.
+  const [expandedParcelId, setExpandedParcelId] = useState<string | null>(null);
   const [isLoadingParcels, setIsLoadingParcels] = useState(false);
   const [parcelsError, setParcelsError] = useState<string | null>(null);
 
@@ -489,6 +492,22 @@ function InvestmentApp() {
                       <Text style={styles.detailValue}>{result.dataCoverage}%</Text>
                     </View>
                   </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() =>
+                      setExpandedParcelId(
+                        expandedParcelId === parcel.id ? null : parcel.id
+                      )
+                    }
+                    style={styles.analysisToggle}
+                  >
+                    <Text style={styles.analysisToggleText}>
+                      {expandedParcelId === parcel.id ? 'Hide analysis' : 'Show analysis'}
+                    </Text>
+                  </Pressable>
+                  {expandedParcelId === parcel.id && (
+                    <ParcelAnalysis parcel={parcel} result={result} />
+                  )}
                 </View>
               ))}
               {!isLoadingParcels && !parcelsError && notMatchingParcels.length > 0 && (
@@ -1024,6 +1043,19 @@ logoutText: {
     color: COLORS.muted,
     fontSize: 12,
     lineHeight: 18,
+  },
+  analysisToggle: {
+    alignSelf: 'flex-start',
+    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: COLORS.blueSoft,
+  },
+  analysisToggleText: {
+    color: COLORS.blueDark,
+    fontSize: 12,
+    fontWeight: '700',
   },
   legalNote: {
     color: COLORS.muted,

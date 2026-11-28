@@ -6,7 +6,14 @@
  * without touching the logic. Meaning follows KRITERET.md §4 and §10.
  */
 
-import type { BlockingReason, EligibilityStatus, WarningReason } from './types';
+import type {
+  BlockingReason,
+  EligibilityStatus,
+  FactorAssessment,
+  FactorId,
+  Parcel,
+  WarningReason,
+} from './types';
 
 export const STATUS_LABELS: Record<EligibilityStatus, string> = {
   eligible: 'Eligible',
@@ -35,3 +42,43 @@ export const WARNING_REASON_LABELS: Record<WarningReason, string> = {
 /** Always shown with results (KRITERET §10). */
 export const LEGAL_VERIFICATION_NOTE =
   'Ownership and legal encumbrances must always be verified at the cadastre and with a notary.';
+
+/** Factor names (KRITERET §5). */
+export const FACTOR_LABELS: Record<FactorId, string> = {
+  F1: 'Price vs. budget',
+  F2: 'Area vs. minimum',
+  F3: 'Road access',
+  F4: 'Infrastructure',
+  F5: 'Building index',
+  F6: 'Proximity to services',
+  F7: 'Terrain slope',
+  F8: 'Quietness',
+};
+
+/** Assessment labels (KRITERET §9). */
+export const ASSESSMENT_LABELS: Record<FactorAssessment, string> = {
+  advantage: 'Advantage',
+  neutral: 'Neutral',
+  limitation: 'Limitation',
+  unavailable: 'Data unavailable',
+  not_applicable: 'Not weighted for this investment',
+};
+
+/** Names of parcel fields that may be missing and need verification. */
+export const FIELD_LABELS: Partial<Record<keyof Parcel, string>> = {
+  zoning: 'Land use (zoning)',
+  road_access: 'Road access',
+  road_ownership: 'Road ownership',
+  has_water: 'Water supply',
+  has_electricity: 'Electricity',
+  has_sewage: 'Sewage',
+  building_coefficient: 'Building index',
+  distance_center_km: 'Distance to centre',
+  distance_essential_services_km: 'Distance to essential services',
+  distance_public_transport_km: 'Distance to public transport',
+  slope_percentage: 'Terrain slope',
+  noise_level: 'Noise level',
+};
+
+export const AI_EXPLANATION_UNAVAILABLE =
+  'AI explanation unavailable. The structured analysis above is still valid.';
