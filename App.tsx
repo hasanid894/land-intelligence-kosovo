@@ -1,6 +1,8 @@
 import type { Session } from '@supabase/supabase-js';
 import AuthScreen from './src/components/AuthScreen';
 import ParcelAnalysis from './src/components/ParcelAnalysis';
+import ParcelComparison from './src/components/ParcelComparison';
+import { canCompare, compareParcels } from './src/lib/scoring/compare';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import {
@@ -93,6 +95,16 @@ function InvestmentApp() {
   const [rankedParcels, setRankedParcels] = useState<RankedParcel[]>([]);
   // Temporary: the analysis opens inside the card until navigation is added.
   const [expandedParcelId, setExpandedParcelId] = useState<string | null>(null);
+  // Temporary: up to two parcels selected for comparison (Screen 5).
+  const [comparedParcelIds, setComparedParcelIds] = useState<string[]>([]);
+
+  const toggleCompare = (parcelId: string) => {
+    setComparedParcelIds((current) =>
+      current.includes(parcelId)
+        ? current.filter((id) => id !== parcelId)
+        : [...current, parcelId].slice(-2)
+    );
+  };
   const [isLoadingParcels, setIsLoadingParcels] = useState(false);
   const [parcelsError, setParcelsError] = useState<string | null>(null);
 
@@ -125,6 +137,8 @@ function InvestmentApp() {
 
     setIsLoadingParcels(true);
     setParcelsError(null);
+    setExpandedParcelId(null);
+    setComparedParcelIds([]);
 
     const { data, error } = await supabase
       .from('parcels')
@@ -203,6 +217,13 @@ function InvestmentApp() {
   const notMatchingParcels = rankedParcels.filter(
     ({ result }) => result.status === 'ineligible'
   );
+  const comparedParcels = comparedParcelIds
+    .map((id) => recommendedParcels.find(({ parcel }) => parcel.id === id))
+    .filter((item): item is RankedParcel => item !== undefined && canCompare(item));
+  const comparison =
+    comparedParcels.length === 2
+      ? compareParcels(comparedParcels[0], comparedParcels[1])
+      : null;
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -404,6 +425,17 @@ function InvestmentApp() {
                 investment. Scores are indicative, not verified assessments.
               </Text>
               <Text style={styles.legalNote}>{LEGAL_VERIFICATION_NOTE}</Text>
+              {comparison && (
+                <ParcelComparison
+                  comparison={comparison}
+                  onClose={() => setComparedParcelIds([])}
+                />
+              )}
+              {!comparison && comparedParcelIds.length === 1 && (
+                <Text style={styles.compareHint}>
+                  Select one more parcel to compare.
+                </Text>
+              )}
               {isLoadingParcels && (
                 <Text style={styles.stateText}>Loading parcel results...</Text>
               )}
@@ -492,19 +524,39 @@ function InvestmentApp() {
                       <Text style={styles.detailValue}>{result.dataCoverage}%</Text>
                     </View>
                   </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() =>
-                      setExpandedParcelId(
-                        expandedParcelId === parcel.id ? null : parcel.id
-                      )
-                    }
-                    style={styles.analysisToggle}
-                  >
-                    <Text style={styles.analysisToggleText}>
-                      {expandedParcelId === parcel.id ? 'Hide analysis' : 'Show analysis'}
-                    </Text>
-                  </Pressable>
+                  <View style={styles.cardActions}>
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() =>
+                        setExpandedParcelId(
+                          expandedParcelId === parcel.id ? null : parcel.id
+                        )
+                      }
+                      style={styles.analysisToggle}
+                    >
+                      <Text style={styles.analysisToggleText}>
+                        {expandedParcelId === parcel.id ? 'Hide analysis' : 'Show analysis'}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: comparedParcelIds.includes(parcel.id) }}
+                      onPress={() => toggleCompare(parcel.id)}
+                      style={[
+                        styles.analysisToggle,
+                        comparedParcelIds.includes(parcel.id) && styles.compareSelected,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.analysisToggleText,
+                          comparedParcelIds.includes(parcel.id) && styles.compareSelectedText,
+                        ]}
+                      >
+                        {comparedParcelIds.includes(parcel.id) ? '✓ Comparing' : 'Compare'}
+                      </Text>
+                    </Pressable>
+                  </View>
                   {expandedParcelId === parcel.id && (
                     <ParcelAnalysis parcel={parcel} result={result} />
                   )}
@@ -1043,6 +1095,21 @@ logoutText: {
     color: COLORS.muted,
     fontSize: 12,
     lineHeight: 18,
+  },
+  cardActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  compareSelected: {
+    backgroundColor: COLORS.blue,
+  },
+  compareSelectedText: {
+    color: COLORS.white,
+  },
+  compareHint: {
+    color: COLORS.blueDark,
+    fontSize: 12,
+    marginBottom: 12,
   },
   analysisToggle: {
     alignSelf: 'flex-start',
