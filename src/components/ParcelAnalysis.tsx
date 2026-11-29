@@ -69,7 +69,7 @@ export default function ParcelAnalysis({
       <View style={styles.metaRow}>
         <Text style={styles.metaText}>Data coverage: {result.dataCoverage}%</Text>
         <Text style={styles.metaText}>
-          €{result.pricePerM2.toLocaleString()} / m²
+          €{Math.round(result.pricePerM2).toLocaleString()} / m²
         </Text>
         <Text style={styles.metaText}>Source: {parcel.verification_status}</Text>
       </View>

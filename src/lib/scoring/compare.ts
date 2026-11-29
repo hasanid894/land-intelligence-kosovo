@@ -19,6 +19,13 @@ export type FactorComparison = {
   scoreA: number | null;
   scoreB: number | null;
   winner: FactorWinner;
+  /**
+   * Points of the score difference (A − B) that come from this factor:
+   * weight × (scoreA − scoreB) / 100. Positive favours A, negative favours B.
+   * 0 when not comparable. Approximate when some data is missing, because the
+   * weights are then redistributed (KRITERET §8).
+   */
+  scoreImpact: number;
 };
 
 export type ParcelComparisonResult = {
@@ -65,12 +72,17 @@ export function compareParcels(a: RankedParcel, b: RankedParcel): ParcelComparis
   const factors: FactorComparison[] = a.result.factors.map((factorA) => {
     const factorB = b.result.factors.find((factor) => factor.id === factorA.id);
     const scoreB = factorB ? factorB.score : null;
+    const winner = compareFactor(factorA.weight, factorA.score, scoreB);
     return {
       id: factorA.id,
       weight: factorA.weight,
       scoreA: factorA.score,
       scoreB,
-      winner: compareFactor(factorA.weight, factorA.score, scoreB),
+      winner,
+      scoreImpact:
+        winner === 'not_comparable'
+          ? 0
+          : (factorA.weight * ((factorA.score as number) - (scoreB as number))) / 100,
     };
   });
 

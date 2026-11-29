@@ -60,8 +60,8 @@ export default function ParcelComparison({ comparison, onClose }: Props) {
       />
       <Row
         label="Price / m²"
-        valueA={`€${a.result.pricePerM2.toLocaleString()}`}
-        valueB={`€${b.result.pricePerM2.toLocaleString()}`}
+        valueA={formatPricePerM2(a.result.pricePerM2)}
+        valueB={formatPricePerM2(b.result.pricePerM2)}
         winner={comparison.lowerPricePerM2}
       />
       <Row
@@ -163,19 +163,42 @@ function WarningList({ label, result }: { label: string; result: ScoringResult }
   );
 }
 
-/** Plain-language summary built only from the comparison data. */
+/** Whole euros, the same format on every device. */
+function formatPricePerM2(value: number): string {
+  return `€${Math.round(value).toLocaleString()}`;
+}
+
+/**
+ * Plain-language summary built only from the comparison data.
+ * Starts with the score, then explains which factors make the difference:
+ * counting factors alone can mislead, because factors have different weights.
+ */
 function buildSummary(comparison: ParcelComparisonResult): string {
-  const { a, b, winsA, winsB, ties } = comparison;
+  const { a, b, winsA, winsB, ties, factors, higherScore } = comparison;
   const parts: string[] = [];
 
-  if (winsA === winsB) {
-    parts.push(`Both parcels are stronger in ${winsA} factor(s), with ${ties} tie(s).`);
+  // 1. Score
+  if (higherScore === 'tie') {
+    parts.push(`Both parcels have the same suitability score (${a.result.score}).`);
   } else {
-    const leader = winsA > winsB ? 'A' : 'B';
+    const [high, low] = higherScore === 'a' ? [a, b] : [b, a];
     parts.push(
-      `Parcel ${leader} is stronger in ${Math.max(winsA, winsB)} factor(s), ` +
-        `the other in ${Math.min(winsA, winsB)}, with ${ties} tie(s).`
+      `Parcel ${higherScore.toUpperCase()} has the higher suitability score ` +
+        `(${high.result.score} vs ${low.result.score}).`
     );
+  }
+
+  // 2. Factor count
+  parts.push(`A is stronger in ${winsA} factor(s), B in ${winsB}, with ${ties} tie(s).`);
+
+  // 3. Factors with the largest impact on the score difference
+  const biggest = factors
+    .filter((factor) => factor.scoreImpact !== 0)
+    .sort((x, y) => Math.abs(y.scoreImpact) - Math.abs(x.scoreImpact))
+    .slice(0, 2)
+    .map((factor) => `${FACTOR_LABELS[factor.id]} (${factor.scoreImpact > 0 ? 'A' : 'B'})`);
+  if (biggest.length > 0) {
+    parts.push(`The biggest differences come from ${biggest.join(' and ')}.`);
   }
 
   const needsVerification = [
