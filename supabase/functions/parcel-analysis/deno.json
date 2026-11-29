@@ -1,0 +1,6 @@
+{
+  "imports": {
+    "../../../src/lib/scoring/factors": "../../../src/lib/scoring/factors.ts",
+    "../../../src/lib/scoring/types": "../../../src/lib/scoring/types.ts"
+  }
+}
