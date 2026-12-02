@@ -140,7 +140,7 @@ function FactorRow({ factor }: { factor: FactorComparison }) {
 
   return (
     <Row
-      label={`${FACTOR_LABELS[factor.id]} (${factor.weight}%)`}
+      label={`${FACTOR_LABELS[factor.id]} (${factor.weight}% of score)`}
       valueA={format(factor.scoreA)}
       valueB={format(factor.scoreB)}
       winner={factor.winner === 'a' || factor.winner === 'b' ? factor.winner : undefined}

@@ -140,7 +140,7 @@ function FactorRow({ factor }: { factor: FactorResult }) {
     <View style={styles.factorRow}>
       <View style={styles.factorHeader}>
         <Text style={styles.factorLabel}>{FACTOR_LABELS[factor.id]}</Text>
-        <Text style={styles.factorWeight}>weight {factor.weight}%</Text>
+        <Text style={styles.factorWeight}>{factor.weight}% of the score</Text>
       </View>
       <View style={styles.barTrack}>
         {hasScore && (
