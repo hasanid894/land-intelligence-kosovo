@@ -3,8 +3,7 @@
  *
  * Shows the ScoringResult in an explainable way: score, status, the eight
  * factors with their weights, advantages, limitations, what must be verified,
- * and the AI explanation when available. All values come from
- * src/lib/scoring; this component only displays them.
+ * and the optional AI explanation. Scoring values come from src/lib/scoring.
  *
  * Independent of navigation: it receives everything through props, so it can
  * be placed in any screen.
@@ -13,7 +12,6 @@
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { AiExplanationState } from '../lib/ai/types';
 import {
-  AI_EXPLANATION_UNAVAILABLE,
   ASSESSMENT_LABELS,
   BLOCKING_REASON_LABELS,
   FACTOR_LABELS,
@@ -27,9 +25,9 @@ import type { FactorAssessment, FactorResult, Parcel, ScoringResult } from '../l
 type Props = {
   parcel: Parcel;
   result: ScoringResult;
-  /** Optional: AI explanation state. Omit until the Edge Function is connected. */
   aiExplanation?: AiExplanationState;
-  /** Optional: retry the AI explanation after an error. */
+  aiCooldown?: boolean;
+  onGenerateAiExplanation?: () => void;
   onRetryAiExplanation?: () => void;
 };
 
@@ -37,6 +35,8 @@ export default function ParcelAnalysis({
   parcel,
   result,
   aiExplanation = { status: 'idle' },
+  aiCooldown = false,
+  onGenerateAiExplanation,
   onRetryAiExplanation,
 }: Props) {
   const advantages = result.factors.filter((factor) => factor.assessment === 'advantage');
@@ -127,7 +127,12 @@ export default function ParcelAnalysis({
       <Text style={styles.legalNote}>{LEGAL_VERIFICATION_NOTE}</Text>
 
       {/* AI explanation */}
-      <AiSection state={aiExplanation} onRetry={onRetryAiExplanation} />
+      <AiSection
+        state={aiExplanation}
+        cooldown={aiCooldown}
+        onGenerate={onGenerateAiExplanation}
+        onRetry={onRetryAiExplanation}
+      />
     </View>
   );
 }
@@ -163,12 +168,18 @@ function FactorRow({ factor }: { factor: FactorResult }) {
 
 function AiSection({
   state,
+  cooldown,
+  onGenerate,
   onRetry,
 }: {
   state: AiExplanationState;
+  cooldown: boolean;
+  onGenerate?: () => void;
   onRetry?: () => void;
 }) {
-  if (state.status === 'idle') return null;
+  if (state.status === 'idle' && !onGenerate) return null;
+
+  const action = state.status === 'idle' ? onGenerate : state.status === 'error' ? onRetry : undefined;
 
   return (
     <View style={styles.aiBox}>
@@ -182,13 +193,25 @@ function AiSection({
       )}
 
       {state.status === 'error' && (
+        <Text style={styles.aiText}>{state.message}</Text>
+      )}
+
+      {action && (
         <>
-          <Text style={styles.aiText}>{AI_EXPLANATION_UNAVAILABLE}</Text>
-          {onRetry && (
-            <Pressable accessibilityRole="button" onPress={onRetry} style={styles.retryButton}>
-              <Text style={styles.retryButtonText}>Try again</Text>
-            </Pressable>
+          {cooldown && (
+            <Text style={styles.aiText}>Please wait before requesting another AI analysis.</Text>
           )}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: cooldown }}
+            disabled={cooldown}
+            onPress={action}
+            style={[styles.retryButton, cooldown && styles.disabledButton]}
+          >
+            <Text style={styles.retryButtonText}>
+              {state.status === 'idle' ? 'Generate AI Analysis' : 'Try again'}
+            </Text>
+          </Pressable>
         </>
       )}
 
@@ -408,5 +431,8 @@ const styles = StyleSheet.create({
     color: '#2F6FE4',
     fontSize: 12,
     fontWeight: '700',
+  },
+  disabledButton: {
+    opacity: 0.5,
   },
 });

@@ -48,8 +48,7 @@
   - Të dhënat demonstrative (`is_demo = true`)
 - Janë implementuar gjendjet `loading`, `empty`, `error` dhe `retry`.
 - Rezultatet identifikohen si `DEMO DATA`.
-- `suitability_score` paraqitet vetëm si vlerë ilustrative, jo si vlerësim i verifikuar investimi.
-- Nuk është implementuar ende AI scoring.
+- Në këtë fazë, `suitability_score` paraqitej si vlerë ilustruese. Integrimi i vlerësimit determinist dhe i shpjegimeve me AI përshkruhet më poshtë.
 
 **Testimi në telefon fizik Android:**
 
@@ -123,6 +122,34 @@ Kaluan **10 nga 10** kontrolle në telefon fizik Android. Ato mbuluan autentikim
 
 Migrimet u aplikuan manualisht përmes Supabase SQL Editor. Rezultatet e dokumentuara vlejnë për këtë mënyrë aplikimi dhe nuk konfirmojnë historikun e migrimeve në Supabase CLI. Verifikimi mbuloi migrimet dhe kontrollet e regresionit të listuara më sipër. Një audit i plotë i sigurisë ishte jashtë fushës së këtij verifikimi.
 
+### M3 — Analiza e parcelave me AI
+
+**Data e implementimit dhe e verifikimit:** 02.12.2026
+
+**Statusi:** Implementuar dhe verifikuar sipas rezultateve më poshtë.
+
+- Aplikacioni ruan një kopje të pandryshueshme të kritereve në momentin e dorëzimit të kërkimit. Ruajtja e kërkesës, filtrimi, renditja, etiketat e rezultateve, riprovimi i kërkimit dhe analiza me AI përdorin të njëjtat kritere. Ndryshimet në formular pas dorëzimit nuk prekin rezultatet ekzistuese.
+- Butoni **Generate AI Analysis** thërret funksionin Supabase Edge `parcel-analysis`. Trupi JSON përmban vetëm `parcelId` dhe kriteret e dorëzuara, ndërsa tokeni i sesionit dërgohet në kokën e autorizimit. Funksioni autentikon përdoruesin, lexon parcelën sintetike sipas politikave RLS dhe rillogarit pikët dhe pranueshmërinë me modelin e përbashkët determinist. Gemini shpjegon rezultatin pa ndryshuar pikët ose vendimin për pranueshmërinë.
+- Funksioni thërret modelin `gemini-3.1-flash-lite` nga serveri dhe lexon çelësin `GEMINI_API_KEY` nga sekretet e Supabase Edge Function. Konteksti që i dërgohet modelit përfshin buxhetin dhe sipërfaqen minimale. Identifikuesit e përdoruesit, tokenët e autentikimit dhe adresat e emailit përjashtohen nga ky kontekst.
+- Funksioni validon gjatë ekzekutimit si kërkesën, ashtu edhe strukturën JSON të përgjigjes nga Gemini dhe shton shënimin për përdorim informues. Aplikacioni kontrollon përmbledhjen, përparësitë, shqetësimet, hapat e verifikimit dhe shënimin para shfaqjes ose ruajtjes në memorie.
+- Gjenerimi nis vetëm me veprim të përdoruesit. Ndërfaqja shfaq ngarkimin, suksesin dhe gabimet, me riprovim manual për dështimet e rikuperueshme. Kontrolli i identitetit të çdo kërkese pengon dërgimet e dyfishta dhe hedh poshtë përgjigjet e vjetruara. Mbyllja e analizës, zgjedhja e një parcele tjetër, nisja e një kërkimi të vlefshëm ose largimi nga pamja e autentikuar anulon kërkesën në klient.
+- Vetëm shpjegimet e suksesshme dhe të validuara ruhen përkohësisht në memorie sipas kontekstit të autentikuar, identifikuesit të kërkimit dhe parcelës. Rihapja e parcelës shfaq shpjegimin e ruajtur menjëherë. Shpjegimet e ruajtura mbeten të disponueshme gjatë ndryshimeve në formular dhe rifreskimit të tokenit. Një kërkim i ri i vlefshëm, dalja nga llogaria, ndërrimi i llogarisë ose çmontimi i komponentit të autentikuar i fshin ato.
+- Formulari kontrollon lokacionin dhe pranon vetëm numra të plotë pozitivë brenda intervalit të sigurt për sipërfaqen dhe buxhetin. Suksesi i ruajtjes shfaqet me ngjyrë të gjelbër. Gabimet e validimit ose të veprimeve shfaqen me të kuqe. Mesazhet për ruajtjen, kërkimin, historikun dhe daljen nga llogaria dallojnë dështimet e njohura të rrjetit pa zbuluar hollësi teknike.
+
+#### Verifikimi i M3
+
+| Kontrolli | Rezultati i konfirmuar |
+| --- | --- |
+| Testet e automatizuara të backend-it | Kaluan 19 nga 19 |
+| Regresioni në backend-in aktiv pas përmirësimit të udhëzimeve për modelin | Kaluan 4 nga 4 |
+| Regresioni i kërkimit në Android | Kaluan 12 nga 12 |
+| Testimi i AI në Android | Kaluan 13 nga 14. Kufizimi i frekuencës së kërkesave mbetet i pakonfirmuar në mënyrë të pavarur në Android. |
+| Regresioni përfundimtar në Android pas përmirësimeve të ndërfaqes dhe memories së përkohshme | Kaluan 12 nga 12 |
+| Kontrolli i tipeve në TypeScript dhe `git diff --check` | Kaluan |
+| Verifikimi i panelit të Supabase më 02.12.2026 (që nga deployment-i i fundit) | Raportoi 11 thirrje dhe zero gabime |
+
+Të dhënat e panelit të Supabase përfaqësojnë një mostër të kufizuar vëzhgimi. Ato nuk mjaftojnë për të vlerësuar besueshmërinë e përgjithshme në prodhim.
+
 ## 2. Kontributi i AI Agent
 
 Për implementimin është përdorur **Codex** si AI coding assistant.
@@ -132,9 +159,11 @@ Agjenti ka ndihmuar në:
 - Implementimin e filtrimit të parcelave.
 - Implementimin e gjendjeve të ndërfaqes dhe trajtimit të gabimeve.
 - Validimin e formularit dhe rifreskimin e të dhënave.
+- Integrimin e Edge Function dhe të gjenerimit manual të shpjegimeve me Gemini, trajtimin e kërkesave të njëkohshme dhe ruajtjen e shpjegimeve në memorie.
+- Përgatitjen dhe ekzekutimin e kontrolleve të automatizuara dhe të simuluara.
 - Përditësimin e dokumentacionit teknik.
 
-Implementimi është kontrolluar përmes TypeScript type checking dhe testimit manual në telefon fizik.
+Implementimi është kontrolluar përmes kontrollit të tipeve në TypeScript dhe testimit manual në telefon fizik. Ky deklarim akademik dokumenton përdorimin e Codex gjatë zhvillimit. Aplikacioni përdor Gemini gjatë ekzekutimit për të shpjeguar rezultatet e modelit determinist.
 
 ## 3. Verifikimi dhe testimi
 
@@ -146,14 +175,14 @@ Implementimi është kontrolluar përmes TypeScript type checking dhe testimit m
 - Filtrimi i parcelave sipas lokacionit, sipërfaqes dhe buxhetit — verifikuar në tre skenarë.
 - Shfaqja e gjendjes bosh për kërkimin e parcelave — verifikuar.
 
-**Testime ende të pakonfirmuara:** buxheti i pavlefshëm, gabimet e rrjetit, funksionaliteti `retry`, sjellja e tastierës dhe testimi në iOS.
+**Testime të pakonfirmuara në fazat e mëparshme:** buxheti i pavlefshëm, gabimet e rrjetit, funksionaliteti `retry`, sjellja e tastierës dhe testimi në iOS. Rezultatet e konfirmuara për M3 janë në tabelën e verifikimit të mësipërm.
 
 ## 4. Kufizimet aktuale
 
-- Aplikacioni e përdor sipërfaqen minimale për filtrim. Ruajtja e saj në `investment_requests.min_area_m2` mbetet për t'u integruar.
-- Të gjitha të dhënat dhe atributet e vlerësimit të parcelave janë sintetike.
-- Llogaritja dinamike e pikëve dhe klasifikimi i pranueshmërisë ende nuk janë integruar. Vlerat ekzistuese të `suitability_score` janë ilustruese. Parcelat e reja me vlerë `NULL` mund të shfaqin etiketën **DEMO SCORE** pa pikë.
-- Kategoria `Industrial` pranohet nga databaza. Ndërfaqja aktuale ende ofron `Business` dhe nuk ofron `Industrial`.
+- Të dhënat dhe atributet e parcelave janë sintetike. Pikët e përshtatshmërisë dhe klasifikimi i pranueshmërisë bazohen në një model heuristik.
+- Shpjegimet me AI janë informuese dhe nuk përbëjnë këshillë profesionale për prona. Validimi i strukturës së përgjigjes nuk garanton saktësinë faktike të çdo pohimi.
+- Kufizimi i frekuencës së kërkesave zbatohet veçmas në secilën instancë të funksionit Edge. Anulimi në klient nuk garanton ndërprerjen e përpunimit në server.
+- Shpjegimet ruhen vetëm në memorie dhe humbasin kur çmontohet komponenti i autentikuar.
 
 ## 5. Hapat e ardhshëm
 

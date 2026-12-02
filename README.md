@@ -5,15 +5,48 @@ Land Intelligence Kosovo is a university semester project built with Expo, React
 ## Current functionality
 
 - **Authentication.** Supabase Auth supports email and password registration, sign-in, sign-out, and session persistence. These flows were verified on a physical Android device.
-- **Parcel search.** Signed-in users enter an investment type, municipality, minimum area, and maximum budget. The app queries Supabase for demo parcels matching the municipality, minimum area, and budget. Investment type is saved with the request and currently has no effect on filtering.
-- **Investment requests.** Users can save requests and view their own history. PostgreSQL row-level security (RLS) enforces ownership, and isolation was functionally verified with two accounts.
+- **Parcel search.** Signed-in users select Residential, Commercial, or Industrial and enter a municipality, minimum area, and maximum budget. The app filters demo parcels by municipality, area, and budget. Investment type determines how matching parcels are scored and classified for eligibility.
+- **Investment requests.** Users can save the submitted criteria, including `min_area_m2`, and view their own history. PostgreSQL row-level security (RLS) enforces ownership, and isolation was functionally verified with two accounts.
+- **Parcel analysis and comparison.** Users can expand deterministic analysis and compare two eligible or needs-verification parcels. The expanded analysis also offers on-demand AI explanations.
 
 ## Prototype limitations
 
-- The app uses minimum area for search and does not yet save it to `investment_requests.min_area_m2`.
-- All parcel data and scoring attributes are synthetic.
-- Dynamic scoring and eligibility classification are awaiting app integration. Legacy `suitability_score` values are illustrative, and new parcels with a `NULL` score may display an empty **DEMO SCORE** badge.
-- The database accepts `Industrial`, but the current UI still offers `Business` and has no `Industrial` option.
+- Parcel data and scoring attributes are synthetic. Suitability scores and eligibility decisions come from a heuristic model.
+- AI output is informational and does not constitute professional property advice. Structural validation cannot establish the factual accuracy of every AI statement.
+- Rate limiting is local to each Edge Function worker. Client cancellation may leave server-side processing running.
+- Successful explanations are cached in memory only and are lost when the authenticated view unmounts.
+
+## M3 AI parcel analysis
+
+**Implementation and verification date:** 02.12.2026
+
+- The app freezes submitted search criteria before saving or querying. Results, labels, search retries, and AI requests use that same snapshot. Draft edits leave the active result set intact.
+- **Generate AI Analysis** calls the authenticated Supabase Edge Function `parcel-analysis` with only `parcelId` and the submitted `criteria` in the JSON body. The session token is sent in the authorization header. The function authenticates the caller, retrieves the synthetic parcel under RLS, and recalculates its suitability with the shared deterministic scoring model. Gemini explains the result. The deterministic model controls scores and eligibility decisions.
+- The function calls `gemini-3.1-flash-lite` server-side and reads `GEMINI_API_KEY` from Supabase Edge Function secrets. The model context includes the search budget and minimum area and excludes user identifiers, authentication tokens, and email addresses.
+- The function validates the request and structured Gemini JSON at runtime, then adds a server-supplied disclaimer. The app validates the returned summary, strengths, concerns, verification steps, and disclaimer before displaying or caching them.
+- AI generation starts only on user action. The app shows loading, success, and safe error feedback, with manual retry for recoverable failures. Request identity checks block duplicate taps and discard stale responses. Collapsing analysis, switching parcels, starting a valid search, or leaving the authenticated view cancels pending client requests.
+- The in-memory cache stores validated successes by authenticated context, submitted search ID, and parcel ID. Reopening or switching back to a cached parcel shows its explanation immediately. Draft edits and token refresh preserve the cache. A new valid search, logout, account change, or unmount clears it.
+- The form validates location and accepts positive safe integers for area and budget. Save success appears in green, and validation and failure messages appear in red. Request, search, history, and logout errors use safe operation-specific messages and distinguish recognized network failures.
+
+See the [Edge Function](supabase/functions/parcel-analysis/handler.ts), [model context](supabase/functions/parcel-analysis/prompt.ts), and [frontend AI client](src/lib/ai/parcelAnalysis.ts).
+
+### M3 verification
+
+| Check | Confirmed result |
+| --- | --- |
+| Backend automated tests | 19/19 passed |
+| Live backend regression after prompt refinement | 4/4 passed |
+| Android search regression | 12/12 passed |
+| Android AI testing | 13/14 passed. Rate limiting was not independently confirmed on Android. |
+| Final Android regression after UX and cache improvements | 12/12 passed |
+| TypeScript checking and `git diff --check` | Passed |
+| Supabase dashboard verification on 2 December 2026 (since the latest deployment) | 11 invocations and zero errors reported |
+
+The dashboard counts reflect a limited observation sample and do not establish overall production reliability.
+
+### Academic AI-use disclosure
+
+The team used Codex as a coding assistant for implementation, verification support, and technical documentation. The project also uses Gemini at runtime to explain deterministic parcel assessments. See the [project progress log](PROGRES.md#2-kontributi-i-ai-agent) for the academic disclosure and earlier milestones.
 
 ## Run on Android with Expo Go
 
@@ -103,9 +136,9 @@ The team applied the migrations manually through Supabase SQL Editor. The record
 
 ## Development roadmap
 
-1. Improve search logic, input validation, and error handling.
+1. Search logic, input validation, and error handling improvements are recorded in M3 above.
 2. Refine the data model where needed to support the next features.
 3. Implement a Parcel Details screen.
-4. Implement AI Parcel Assessment through a Supabase Edge Function. Return validated, structured JSON and keep provider API keys in server-side secrets. Ground assessments in available parcel data and distinguish missing or unverified information.
-5. Test AI functionality and failure handling, including invalid responses and provider outages.
+4. Authenticated AI parcel analysis through the Supabase Edge Function is implemented in M3.
+5. AI functionality and failure handling were tested in M3. Independent Android verification of rate limiting remains open.
 6. Integrate documented, verifiable parcel data and make its source and verification status visible.

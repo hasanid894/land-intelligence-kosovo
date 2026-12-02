@@ -1,10 +1,12 @@
-import type { Session } from '@supabase/supabase-js';
+import { isAuthRetryableFetchError, type Session } from '@supabase/supabase-js';
 import AuthScreen from './src/components/AuthScreen';
 import ParcelAnalysis from './src/components/ParcelAnalysis';
 import ParcelComparison from './src/components/ParcelComparison';
+import { requestParcelAnalysis, type AnalysisOutcome } from './src/lib/ai/parcelAnalysis';
+import type { AiExplanation } from './src/lib/ai/types';
 import { canCompare, compareParcels } from './src/lib/scoring/compare';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -24,7 +26,7 @@ import {
   STATUS_LABELS,
   WARNING_REASON_LABELS,
 } from './src/lib/scoring/messages';
-import type { InvestmentType, Parcel } from './src/lib/scoring/types';
+import type { InvestmentType, Parcel, SearchCriteria } from './src/lib/scoring/types';
 
 /** Columns needed by the scoring model (KRITERET.md, src/lib/scoring/types.ts). */
 const PARCEL_COLUMNS = [
@@ -45,6 +47,48 @@ type InvestmentRequest = {
   budget_eur: number;
   created_at: string;
 };
+
+type FormMessage = { kind: 'success' | 'error'; text: string };
+
+function requestFailure(message: string, error: unknown, status?: number): string {
+  const couldBeTransportError = status === 0 || error instanceof TypeError ||
+    (isAuthRetryableFetchError(error) && error.status === 0);
+  const detail = error && typeof error === 'object' && 'message' in error ? error.message : null;
+  const isNetworkFailure = couldBeTransportError && typeof detail === 'string' &&
+    /^(?:TypeError: |FetchError: )?(?:network request failed|failed to fetch|fetch failed|load failed|networkerror when attempting to fetch resource\.?)[.!]?$/i.test(detail);
+
+  return isNetworkFailure
+    ? `${message} Check your connection and try again.`
+    : `${message} Please try again.`;
+}
+
+type SubmittedSearch = {
+  id: number;
+  criteria: Readonly<SearchCriteria>;
+};
+
+type ParcelSearch = SubmittedSearch & (
+  | { status: 'saving' }
+  | { status: 'loading' | 'retrying' }
+  | { status: 'error'; message: string }
+  | { status: 'success'; rankedParcels: RankedParcel[] }
+);
+
+type AuthContext = { userId: string; id: number };
+type ParcelSelection = { searchId: number; parcelId: string };
+
+function explanationCacheKey(auth: AuthContext, selection: ParcelSelection): string {
+  return `${auth.id}:${selection.searchId}:${selection.parcelId}`;
+}
+
+type AiRequest = {
+  auth: AuthContext;
+  selection: ParcelSelection;
+} & (AnalysisOutcome | {
+  status: 'loading';
+  controller: AbortController;
+  timeout: ReturnType<typeof setTimeout>;
+});
 
 const INVESTMENT_TYPES: { name: InvestmentType; icon: string }[] = [
   { name: 'Residential', icon: '⌂' },
@@ -80,93 +124,229 @@ const LOCATIONS = ['Mitrovica', 'Prishtina', 'Peja'];
 
 */
 
-function InvestmentApp() {
+function InvestmentApp({ auth, isCurrentAuth }: {
+  auth: AuthContext;
+  isCurrentAuth: (candidate: AuthContext) => boolean;
+}) {
   const [investmentType, setInvestmentType] =
     useState<InvestmentType>('Residential');
   const [location, setLocation] = useState('Mitrovica');
   const [minimumArea, setMinimumArea] = useState('');
   const [maximumBudget, setMaximumBudget] = useState('');
-  const [showResults, setShowResults] = useState(false);
   const [requests, setRequests] = useState<InvestmentRequest[]>([]);
   const [isLoadingRequests, setIsLoadingRequests] = useState(true);
   const [requestsError, setRequestsError] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-  const [formMessage, setFormMessage] = useState<string | null>(null);
-  const [rankedParcels, setRankedParcels] = useState<RankedParcel[]>([]);
+  const [formMessage, setFormMessage] = useState<FormMessage | null>(null);
+  const showFormError = (text: string) => setFormMessage({ kind: 'error', text });
+  const [search, setSearch] = useState<ParcelSearch | null>(null);
+  // Keep the active search available synchronously to event handlers and responses.
+  const activeSearch = useRef<ParcelSearch | null>(null);
+  const nextSearchId = useRef(0);
+  const updateSearch = (next: ParcelSearch) => {
+    activeSearch.current = next;
+    setSearch(next);
+  };
+  const isCurrentSearch = (candidate: ParcelSearch) => activeSearch.current === candidate;
+
+  const isSaving = search?.status === 'saving' || search?.status === 'loading';
+  const isLoadingParcels = search?.status === 'loading' || search?.status === 'retrying';
+  const rankedParcels = search?.status === 'success' ? search.rankedParcels : [];
   // Temporary: the analysis opens inside the card until navigation is added.
-  const [expandedParcelId, setExpandedParcelId] = useState<string | null>(null);
+  const [expandedParcel, setExpandedParcel] = useState<ParcelSelection | null>(null);
+  const activeSelection = useRef<ParcelSelection | null>(null);
+  const expandedParcelId = expandedParcel?.parcelId;
+  const [aiRequest, setAiRequest] = useState<AiRequest | null>(null);
+  const activeAiRequest = useRef<AiRequest | null>(null);
+  const explanationCache = useRef(new Map<string, AiExplanation>());
+  const signingOut = useRef(false);
+  const [aiCooldown, setAiCooldown] = useState(0);
+  const aiCooldownUntil = useRef(0);
+
+  const publishAiRequest = (next: AiRequest | null) => {
+    activeAiRequest.current = next;
+    setAiRequest(next);
+  };
+
+  const stopPendingAi = () => {
+    const request = activeAiRequest.current;
+    activeAiRequest.current = null;
+    if (request?.status === 'loading') {
+      clearTimeout(request.timeout);
+      request.controller.abort();
+    }
+  };
+
+  const selectParcel = (next: ParcelSelection | null) => {
+    stopPendingAi();
+    activeSelection.current = next;
+    setExpandedParcel(next);
+    const explanation = next && !signingOut.current && isCurrentAuth(auth)
+      ? explanationCache.current.get(explanationCacheKey(auth, next))
+      : undefined;
+    publishAiRequest(next && explanation ? { status: 'success', explanation, auth, selection: next } : null);
+  };
+
+  useEffect(() => {
+    if (!aiCooldown) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const update = () => {
+      const remaining = aiCooldown - Date.now();
+      if (remaining <= 0) {
+        setAiCooldown(0);
+      } else {
+        timer = setTimeout(update, Math.min(remaining, 2_147_483_647));
+      }
+    };
+    update();
+    return () => clearTimeout(timer);
+  }, [aiCooldown]);
+
+  const generateAiAnalysis = async (
+    resultSet: Extract<ParcelSearch, { status: 'success' }>,
+    selection: ParcelSelection,
+    previousRequest: AiRequest | null,
+  ) => {
+    if (signingOut.current || !isCurrentAuth(auth) ||
+        activeSelection.current !== selection || activeSearch.current !== resultSet ||
+        selection.searchId !== resultSet.id || activeAiRequest.current !== previousRequest ||
+        Date.now() < aiCooldownUntil.current) return;
+    if (previousRequest && (previousRequest.status !== 'error' || !previousRequest.retryable)) return;
+
+    const controller = new AbortController();
+    const finish = (outcome: AnalysisOutcome) => {
+      if (activeAiRequest.current !== attempt || !isCurrentAuth(attempt.auth) ||
+          activeSelection.current !== selection || activeSearch.current !== resultSet) return;
+
+      if (outcome.status === 'success') {
+        if (controller.signal.aborted) return;
+        explanationCache.current.set(explanationCacheKey(attempt.auth, selection), outcome.explanation);
+      }
+
+      if (outcome.status === 'error' && outcome.retryAt !== undefined) {
+        aiCooldownUntil.current = outcome.retryAt;
+        setAiCooldown(outcome.retryAt);
+      }
+      publishAiRequest({ ...outcome, auth, selection });
+    };
+    // Each attempt has a distinct object identity, including retries on the same parcel.
+    const attempt: AiRequest = {
+      auth,
+      selection,
+      status: 'loading',
+      controller,
+      timeout: setTimeout(() => {
+        controller.abort();
+        finish({ status: 'error', message: 'AI analysis took too long. Please try again.', retryable: true });
+      }, 30_000),
+    };
+    publishAiRequest(attempt);
+
+    try {
+      const outcome = await requestParcelAnalysis(
+        selection.parcelId,
+        resultSet.criteria,
+        auth.userId,
+        controller.signal,
+      );
+      finish(outcome);
+    } finally {
+      clearTimeout(attempt.timeout);
+    }
+  };
   // Temporary: up to two parcels selected for comparison (Screen 5).
   const [comparedParcelIds, setComparedParcelIds] = useState<string[]>([]);
 
   const toggleCompare = (parcelId: string) => {
+    if (!search || !isCurrentSearch(search)) return;
     setComparedParcelIds((current) =>
       current.includes(parcelId)
         ? current.filter((id) => id !== parcelId)
         : [...current, parcelId].slice(-2)
     );
   };
-  const [isLoadingParcels, setIsLoadingParcels] = useState(false);
-  const [parcelsError, setParcelsError] = useState<string | null>(null);
 
   const fetchRequests = async () => {
     setIsLoadingRequests(true);
     setRequestsError(null);
 
-    const { data, error } = await supabase
-      .from('investment_requests')
-      .select('id, investment_type, location, budget_eur, created_at')
-      .order('created_at', { ascending: false });
+    try {
+      const { data, error, status } = await supabase
+        .from('investment_requests')
+        .select('id, investment_type, location, budget_eur, created_at')
+        .order('created_at', { ascending: false });
 
-    if (error) {
-      setRequestsError(error.message);
+      if (error) {
+        setRequestsError(requestFailure('Could not load saved investment requests.', error, status));
+      } else {
+        setRequests(data ?? []);
+      }
+    } catch (error) {
+      setRequestsError(requestFailure('Could not load saved investment requests.', error));
+    } finally {
       setIsLoadingRequests(false);
-      return;
     }
-
-    setRequests(data ?? []);
-    setIsLoadingRequests(false);
   };
 
   useEffect(() => {
     void fetchRequests();
+    return () => {
+      activeSearch.current = null;
+      activeSelection.current = null;
+      stopPendingAi();
+      explanationCache.current.clear();
+    };
   }, []);
 
-  const fetchParcels = async () => {
-    const minimumAreaValue = Number(minimumArea.trim());
-    const maximumBudgetValue = Number(maximumBudget.replace(/,/g, '').trim());
+  const fetchParcels = async (
+    attempt: SubmittedSearch & { status: 'loading' | 'retrying' },
+  ) => {
+    const { id, criteria } = attempt;
+    const failureMessage = 'Could not load parcel results.';
 
-    setIsLoadingParcels(true);
-    setParcelsError(null);
-    setExpandedParcelId(null);
-    setComparedParcelIds([]);
+    try {
+      const { data, error, status } = await supabase
+        .from('parcels')
+        .select(PARCEL_COLUMNS)
+        .eq('location', criteria.location)
+        .gte('area_m2', criteria.minAreaM2)
+        .lte('price_eur', criteria.maxBudgetEur)
+        .eq('is_demo', true);
 
-    const { data, error } = await supabase
-      .from('parcels')
-      .select(PARCEL_COLUMNS)
-      .eq('location', location)
-      .gte('area_m2', minimumAreaValue)
-      .lte('price_eur', maximumBudgetValue)
-      .eq('is_demo', true);
+      if (!isCurrentSearch(attempt)) return;
+      if (error) {
+        updateSearch({ id, criteria, status: 'error', message: requestFailure(failureMessage, error, status) });
+        return;
+      }
 
-    if (error) {
-      setParcelsError(error.message);
-      setIsLoadingParcels(false);
-      return;
+      updateSearch({
+        id,
+        criteria,
+        status: 'success',
+        rankedParcels: rankParcels((data ?? []) as unknown as Parcel[], criteria),
+      });
+    } catch (error) {
+      if (isCurrentSearch(attempt)) {
+        updateSearch({ id, criteria, status: 'error', message: requestFailure(failureMessage, error) });
+      }
     }
+  };
 
-    // The scoring model evaluates and ranks the parcels (KRITERET.md).
-    setRankedParcels(
-      rankParcels((data ?? []) as unknown as Parcel[], {
-        investmentType,
-        location,
-        minAreaM2: minimumAreaValue,
-        maxBudgetEur: maximumBudgetValue,
-      })
-    );
-    setIsLoadingParcels(false);
+  const retryParcelSearch = (failedSearch: ParcelSearch) => {
+    if (failedSearch.status !== 'error' || !isCurrentSearch(failedSearch)) return;
+
+    const attempt = {
+      id: failedSearch.id,
+      criteria: failedSearch.criteria,
+      status: 'retrying' as const,
+    };
+    updateSearch(attempt);
+    void fetchParcels(attempt);
   };
 
   const handleSaveRequest = async () => {
+    const status = activeSearch.current?.status;
+    if (status === 'saving' || status === 'loading') return;
+
     setFormMessage(null);
     const normalizedMinimumArea = minimumArea.trim();
     const normalizedBudget = maximumBudget.replace(/,/g, '').trim();
@@ -174,39 +354,63 @@ function InvestmentApp() {
     const budget = Number(normalizedBudget);
 
     if (!investmentType || !location || !normalizedMinimumArea || !normalizedBudget) {
-      setFormMessage(
+      showFormError(
         'Please select an investment type and location, and enter area and budget.'
       );
       return;
     }
 
-    if (!Number.isInteger(area) || area <= 0) {
-      setFormMessage('Minimum area must be a positive whole number in m².');
+    if (location !== location.trim() || location.length > 100 || /\p{Cc}/u.test(location)) {
+      showFormError('Please select a valid location.');
       return;
     }
 
-    if (!Number.isInteger(budget) || budget <= 0) {
-      setFormMessage('Budget must be a positive whole number in euros.');
+    if (!Number.isSafeInteger(area) || area <= 0) {
+      showFormError('Minimum area must be a positive whole number in m².');
       return;
     }
 
-    setIsSaving(true);
-    const { error } = await supabase.from('investment_requests').insert({
-      investment_type: investmentType,
+    if (!Number.isSafeInteger(budget) || budget <= 0) {
+      showFormError('Budget must be a positive whole number in euros.');
+      return;
+    }
+
+    const criteria: Readonly<SearchCriteria> = Object.freeze({
+      investmentType,
       location,
-      budget_eur: budget,
-      min_area_m2: area,
+      minAreaM2: area,
+      maxBudgetEur: budget,
     });
+    const submittedSearch = { id: ++nextSearchId.current, criteria, status: 'saving' as const };
+    updateSearch(submittedSearch);
+    explanationCache.current.clear();
+    selectParcel(null);
+    setComparedParcelIds([]);
 
+    let saveError: string | null;
+    try {
+      const { error, status } = await supabase.from('investment_requests').insert({
+        investment_type: criteria.investmentType,
+        location: criteria.location,
+        budget_eur: criteria.maxBudgetEur,
+        min_area_m2: criteria.minAreaM2,
+      });
+      saveError = error ? requestFailure('Could not save your investment request.', error, status) : null;
+    } catch (error) {
+      saveError = requestFailure('Could not save your investment request.', error);
+    }
+
+    if (!isCurrentSearch(submittedSearch)) return;
     setFormMessage(
-      error
-        ? `Could not save request: ${error.message}`
-        : 'Investment request saved successfully.'
+      saveError === null
+        ? { kind: 'success', text: 'Investment request saved successfully.' }
+        : { kind: 'error', text: saveError }
     );
-    setShowResults(true);
-    await fetchParcels();
-    setIsSaving(false);
-    if (!error) {
+
+    const attempt = { ...submittedSearch, status: 'loading' as const };
+    updateSearch(attempt);
+    await fetchParcels(attempt);
+    if (saveError === null && activeSearch.current?.id === submittedSearch.id) {
       await fetchRequests();
     }
   };
@@ -241,10 +445,18 @@ function InvestmentApp() {
           <Pressable
               accessibilityRole="button"
               onPress={async () => {
-                const { error } = await supabase.auth.signOut();
-
-                if (error) {
-                  setFormMessage(`Logout failed: ${error.message}`);
+                if (signingOut.current) return;
+                signingOut.current = true;
+                stopPendingAi();
+                explanationCache.current.clear();
+                setAiRequest(null);
+                try {
+                  const { error } = await supabase.auth.signOut();
+                  if (error) showFormError(requestFailure('Could not log out.', error));
+                } catch (error) {
+                  showFormError(requestFailure('Could not log out.', error));
+                } finally {
+                  signingOut.current = false;
                 }
               }}
               style={styles.logoutButton}
@@ -404,11 +616,13 @@ function InvestmentApp() {
               Parcels are scored with the documented criteria (KRITERET.md).
             </Text>
             {formMessage && (
-              <Text style={styles.formMessage}>{formMessage}</Text>
+              <Text style={[styles.formMessage, formMessage.kind === 'error' && styles.formError]}>
+                {formMessage.text}
+              </Text>
             )}
           </View>
 
-          {showResults && (
+          {search && search.status !== 'saving' && (
             <View style={styles.resultsSection}>
               <View style={styles.resultsHeadingRow}>
                 <View>
@@ -420,7 +634,7 @@ function InvestmentApp() {
                 </View>
               </View>
               <Text style={styles.resultsDescription}>
-                {investmentType} · {location}
+                {search.criteria.investmentType} · {search.criteria.location}
                 {'\n'}Synthetic demo parcels ranked by suitability for this
                 investment. Scores are indicative, not verified assessments.
               </Text>
@@ -439,32 +653,31 @@ function InvestmentApp() {
               {isLoadingParcels && (
                 <Text style={styles.stateText}>Loading parcel results...</Text>
               )}
-              {!isLoadingParcels && parcelsError && (
+              {search.status === 'error' && (
                 <View>
-                  <Text style={styles.errorText}>{parcelsError}</Text>
+                  <Text style={styles.errorText}>{search.message}</Text>
                   <Pressable
                     accessibilityRole="button"
-                    onPress={() => void fetchParcels()}
+                    onPress={() => retryParcelSearch(search)}
                     style={styles.retryButton}
                   >
                     <Text style={styles.retryButtonText}>Try again</Text>
                   </Pressable>
                 </View>
               )}
-              {!isLoadingParcels && !parcelsError && rankedParcels.length === 0 && (
+              {search.status === 'success' && rankedParcels.length === 0 && (
                 <Text style={styles.stateText}>
                   No demo parcels match these criteria.
                 </Text>
               )}
-              {!isLoadingParcels &&
-                !parcelsError &&
+              {search.status === 'success' &&
                 rankedParcels.length > 0 &&
                 recommendedParcels.length === 0 && (
                   <Text style={styles.stateText}>
                     None of the matching parcels allow this type of investment.
                   </Text>
                 )}
-              {!isLoadingParcels && !parcelsError && recommendedParcels.map(({ parcel, result }) => (
+              {search.status === 'success' && recommendedParcels.map(({ parcel, result }) => (
                 <View key={parcel.id} style={styles.parcelCard}>
                   <View style={styles.parcelTopRow}>
                     <View style={styles.parcelPin}>
@@ -527,11 +740,13 @@ function InvestmentApp() {
                   <View style={styles.cardActions}>
                     <Pressable
                       accessibilityRole="button"
-                      onPress={() =>
-                        setExpandedParcelId(
-                          expandedParcelId === parcel.id ? null : parcel.id
-                        )
-                      }
+                      onPress={() => {
+                        if (isCurrentSearch(search)) {
+                          selectParcel(activeSelection.current?.parcelId === parcel.id
+                            ? null
+                            : { searchId: search.id, parcelId: parcel.id });
+                        }
+                      }}
                       style={styles.analysisToggle}
                     >
                       <Text style={styles.analysisToggleText}>
@@ -557,16 +772,26 @@ function InvestmentApp() {
                       </Text>
                     </Pressable>
                   </View>
-                  {expandedParcelId === parcel.id && (
-                    <ParcelAnalysis parcel={parcel} result={result} />
+                  {expandedParcel?.parcelId === parcel.id && (
+                    <ParcelAnalysis
+                      parcel={parcel}
+                      result={result}
+                      aiExplanation={aiRequest?.selection === expandedParcel ? aiRequest : undefined}
+                      aiCooldown={aiCooldown > 0}
+                      onGenerateAiExplanation={() => void generateAiAnalysis(search, expandedParcel, null)}
+                      onRetryAiExplanation={aiRequest?.selection === expandedParcel &&
+                        aiRequest.status === 'error' && aiRequest.retryable
+                        ? () => void generateAiAnalysis(search, expandedParcel, aiRequest)
+                        : undefined}
+                    />
                   )}
                 </View>
               ))}
-              {!isLoadingParcels && !parcelsError && notMatchingParcels.length > 0 && (
+              {search.status === 'success' && notMatchingParcels.length > 0 && (
                 <View style={styles.notMatchingSection}>
                   <Text style={styles.resultsEyebrow}>NOT A MATCH</Text>
                   <Text style={styles.notMatchingTitle}>
-                    Not suitable for {investmentType.toLowerCase()} investment
+                    Not suitable for {search.criteria.investmentType.toLowerCase()} investment
                   </Text>
                   {notMatchingParcels.map(({ parcel, result }) => (
                     <View key={parcel.id} style={styles.notMatchingCard}>
@@ -964,6 +1189,9 @@ logoutText: {
     textAlign: 'center',
     marginTop: 10,
   },
+  formError: {
+    color: '#B34747',
+  },
   resultsSection: {
     marginTop: 27,
   },
@@ -1273,17 +1501,28 @@ logoutText: {
 });
 
 export default function App() {
-  const [session, setSession] = useState<Session | null>(null);
+  const [auth, setAuth] = useState<AuthContext | null>(null);
+  const activeAuth = useRef<AuthContext | null>(null);
+  const nextAuthId = useRef(0);
   const [loadingSession, setLoadingSession] = useState(true);
 
   useEffect(() => {
     let mounted = true;
+    let receivedAuthEvent = false;
+
+    const applySession = (session: Session | null) => {
+      const userId = session?.user.id;
+      // Token refresh updates the shared client's session and keeps this UI context.
+      if (userId !== activeAuth.current?.userId) {
+        const next = userId ? { userId, id: ++nextAuthId.current } : null;
+        activeAuth.current = next;
+        setAuth(next);
+      }
+      setLoadingSession(false);
+    };
 
     supabase.auth.getSession().then(({ data }) => {
-      if (mounted) {
-        setSession(data.session);
-        setLoadingSession(false);
-      }
+      if (mounted && !receivedAuthEvent) applySession(data.session);
     }).catch(() => {
       if (mounted) {
         setLoadingSession(false);
@@ -1293,14 +1532,15 @@ export default function App() {
     const { data: listener } = supabase.auth.onAuthStateChange(
       (_event, nextSession) => {
         if (mounted) {
-          setSession(nextSession);
-          setLoadingSession(false);
+          receivedAuthEvent = true;
+          applySession(nextSession);
         }
       }
     );
 
     return () => {
       mounted = false;
+      activeAuth.current = null;
       listener.subscription.unsubscribe();
     };
   }, []);
@@ -1315,9 +1555,9 @@ export default function App() {
     );
   }
 
-  if (!session) {
+  if (!auth) {
     return <AuthScreen />;
   }
 
-  return <InvestmentApp key={session.user.id} />;
+  return <InvestmentApp key={auth.id} auth={auth} isCurrentAuth={(candidate) => activeAuth.current === candidate} />;
 }
