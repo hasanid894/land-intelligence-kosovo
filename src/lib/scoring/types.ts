@@ -86,6 +86,11 @@ export type Parcel = {
   // Burimi dhe statusi i verifikimit
   source: string;
   verification_status: VerificationStatus;
+
+  // Koordinatat për hartën (WGS 84). Opsionale: nuk përdoren nga vlerësimi,
+  // dhe null do të thotë që lokacioni nuk dihet.
+  latitude?: number | null;
+  longitude?: number | null;
 };
 
 // ---------------------------------------------------------------------------

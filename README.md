@@ -64,6 +64,12 @@ The team used Codex and Claude as coding assistants for implementation, verifica
 | Clean-up migration tests (local replica) and `ROLLBACK` trial in Supabase | Passed; `parcels` has 25 columns |
 | Usage events recorded from a physical device | All four event types recorded |
 
+### Parcel map
+
+- **Show map** displays the search results with [`react-native-maps`](src/components/ParcelMap.tsx): green = eligible, orange = needs verification, red = not a match. Tapping a pin's label opens that parcel's analysis.
+- The [coordinates migration](supabase/migrations/20261217180000_add_parcel_coordinates.sql) adds `latitude` and `longitude` to `parcels`. The demo coordinates are synthetic: each parcel sits at its `distance_center_km` from its municipality centre. A parcel without distance data has no coordinates and is not placed on the map.
+- **APK note:** Expo Go needs no map configuration. An Android APK needs a Google Maps API key (Google Cloud project with Maps SDK for Android), restricted to the app's package name and SHA-1 certificate. iOS uses Apple Maps without a key.
+
 ## Run on Android with Expo Go
 
 1. Install Node.js and a version of Expo Go compatible with the project's Expo SDK on your Android phone.

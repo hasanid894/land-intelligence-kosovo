@@ -163,6 +163,8 @@ Të dhënat e panelit të Supabase përfaqësojnë një mostër të kufizuar vë
 | Testet e migrimit të pastrimit (kopje lokale) dhe prova me `ROLLBACK` në Supabase | Kaluan; `parcels` ka 25 kolona |
 | Regjistrimi i ngjarjeve nga telefoni fizik | U regjistruan të katër llojet |
 
+- **Harta e parcelave (Ekrani 2 i HARTA.md).** Butoni *Show map* shfaq rezultatet me `react-native-maps`: e gjelbër = e pranueshme, portokalli = kërkon verifikim, e kuqe = nuk përputhet. Prekja e etiketës së pin-it hap analizën e parcelës. [Migrimi](supabase/migrations/20261217180000_add_parcel_coordinates.sql) shtoi `latitude` dhe `longitude`; koordinatat janë sintetike dhe secila parcelë ndodhet në largësinë `distance_center_km` nga qendra e komunës. Parcela pa të dhëna për largësinë nuk ka koordinata dhe nuk vendoset në hartë. Për APK-në në Android nevojitet çelës i Google Maps.
+
 ## 2. Kontributi i AI Agent
 
 Për implementimin është përdorur **Codex** si AI coding assistant.

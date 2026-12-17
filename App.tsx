@@ -2,6 +2,7 @@ import { isAuthRetryableFetchError, type Session } from '@supabase/supabase-js';
 import AuthScreen from './src/components/AuthScreen';
 import ParcelAnalysis from './src/components/ParcelAnalysis';
 import ParcelComparison from './src/components/ParcelComparison';
+import ParcelMap from './src/components/ParcelMap';
 import { requestParcelAnalysis, type AnalysisOutcome } from './src/lib/ai/parcelAnalysis';
 import type { AiExplanation } from './src/lib/ai/types';
 import { canCompare, compareParcels } from './src/lib/scoring/compare';
@@ -39,6 +40,7 @@ const PARCEL_COLUMNS = [
   'slope_percentage', 'noise_level',
   'ownership_status', 'has_legal_encumbrance', 'flood_risk', 'environmental_risk',
   'source', 'verification_status',
+  'latitude', 'longitude',
 ].join(', ');
 
 type InvestmentRequest = {
@@ -260,6 +262,21 @@ function InvestmentApp({ auth, isCurrentAuth }: {
       clearTimeout(attempt.timeout);
     }
   };
+  // Map view of the results (HARTA.md, Screen 2).
+  const [showMap, setShowMap] = useState(false);
+
+  /** Opens the analysis of a parcel in the current results and records the view. */
+  const openParcelAnalysis = (parcelId: string) => {
+    if (!search || !isCurrentSearch(search) || activeSelection.current?.parcelId === parcelId) return;
+    selectParcel({ searchId: search.id, parcelId });
+    logUsageEvent({
+      eventType: 'analysis_view',
+      investmentType: search.criteria.investmentType,
+      location: search.criteria.location,
+      parcelId,
+    });
+  };
+
   // Temporary: up to two parcels selected for comparison (Screen 5).
   const [comparedParcelIds, setComparedParcelIds] = useState<string[]>([]);
 
@@ -659,6 +676,24 @@ function InvestmentApp({ auth, isCurrentAuth }: {
                 investment. Scores are indicative, not verified assessments.
               </Text>
               <Text style={styles.legalNote}>{LEGAL_VERIFICATION_NOTE}</Text>
+              {search.status === 'success' && rankedParcels.length > 0 && (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setShowMap((visible) => !visible)}
+                  style={[styles.analysisToggle, styles.mapToggle]}
+                >
+                  <Text style={styles.analysisToggleText}>
+                    {showMap ? 'Hide map' : 'Show map'}
+                  </Text>
+                </Pressable>
+              )}
+              {showMap && search.status === 'success' && rankedParcels.length > 0 && (
+                <ParcelMap
+                  rankedParcels={rankedParcels}
+                  location={search.criteria.location}
+                  onOpenAnalysis={openParcelAnalysis}
+                />
+              )}
               {comparison && (
                 <ParcelComparison
                   comparison={comparison}
@@ -761,17 +796,11 @@ function InvestmentApp({ auth, isCurrentAuth }: {
                     <Pressable
                       accessibilityRole="button"
                       onPress={() => {
-                        if (isCurrentSearch(search)) {
-                          const opening = activeSelection.current?.parcelId !== parcel.id;
-                          selectParcel(opening ? { searchId: search.id, parcelId: parcel.id } : null);
-                          if (opening) {
-                            logUsageEvent({
-                              eventType: 'analysis_view',
-                              investmentType: search.criteria.investmentType,
-                              location: search.criteria.location,
-                              parcelId: parcel.id,
-                            });
-                          }
+                        if (!isCurrentSearch(search)) return;
+                        if (activeSelection.current?.parcelId === parcel.id) {
+                          selectParcel(null);
+                        } else {
+                          openParcelAnalysis(parcel.id);
                         }
                       }}
                       style={styles.analysisToggle}
@@ -1364,6 +1393,10 @@ logoutText: {
   compareHint: {
     color: COLORS.blueDark,
     fontSize: 12,
+    marginBottom: 12,
+  },
+  mapToggle: {
+    marginTop: 0,
     marginBottom: 12,
   },
   analysisToggle: {
