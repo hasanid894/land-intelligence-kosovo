@@ -46,7 +46,23 @@ The dashboard counts reflect a limited observation sample and do not establish o
 
 ### Academic AI-use disclosure
 
-The team used Codex as a coding assistant for implementation, verification support, and technical documentation. The project also uses Gemini at runtime to explain deterministic parcel assessments. See the [project progress log](PROGRES.md#2-kontributi-i-ai-agent) for the academic disclosure and earlier milestones.
+The team used Codex and Claude as coding assistants for implementation, verification support, and technical documentation. Claude assisted with the scoring model (`KRITERET.md`), the scoring logic and its tests, the analysis and comparison views, usage measurement, and the schema clean-up; the team reviewed and tested all changes. The project also uses Gemini at runtime to explain deterministic parcel assessments. See the [project progress log](PROGRES.md#2-kontributi-i-ai-agent) for the academic disclosure and earlier milestones.
+
+## Scoring model, tests and usage measurement
+
+**Updated:** 17.12.2026
+
+- **Scoring model.** [`KRITERET.md`](KRITERET.md) documents the filters, eligibility status, eight weighted factors, data coverage and worked examples. [`src/lib/scoring/`](src/lib/scoring) implements it as pure TypeScript functions shared by the app and the `parcel-analysis` Edge Function.
+- **Automated tests.** 37 Jest tests (`jest-expo`) cover the factor formulas, the four worked examples of `KRITERET.md`, eligibility rules, ranking and parcel comparison. Run them with `npm test`.
+- **Usage measurement.** The [usage events migration](supabase/migrations/20261217120000_create_usage_events.sql) creates `public.usage_events`. The app records `search`, `analysis_view`, `ai_explanation` and `comparison` through [`src/lib/usage.ts`](src/lib/usage.ts). RLS allows a signed-in user only to insert their own events; nobody can read, update or delete them through the API. Only the event type, investment type, municipality and parcel ID are stored. [`supabase/usage_metrics.sql`](supabase/usage_metrics.sql) holds read-only statistics queries (active users, daily activity, funnel, returning users) for the SQL Editor.
+- **Schema clean-up.** The [clean-up migration](supabase/migrations/20261217150000_remove_legacy_scoring_fields.sql) dropped the legacy `parcels.suitability_score` column and removed `Business` from the investment types allowed for new requests. Existing requests with legacy values are preserved.
+
+| Verification (17.12.2026) | Result |
+| --- | --- |
+| Jest tests | 37/37 passed |
+| Usage events security tests (local PostgreSQL replica) | 12/12 passed |
+| Clean-up migration tests (local replica) and `ROLLBACK` trial in Supabase | Passed; `parcels` has 25 columns |
+| Usage events recorded from a physical device | All four event types recorded |
 
 ## Run on Android with Expo Go
 
@@ -65,6 +81,12 @@ The team used Codex as a coding assistant for implementation, verification suppo
    ```
 
 5. Scan the terminal QR code with Expo Go and keep the development server running while you use the app.
+
+## Run tests
+
+```sh
+npm test
+```
 
 ## Check TypeScript
 
@@ -114,7 +136,7 @@ All **10 of 10** checks passed on a physical Android device. They covered authen
 
 ## Parcel scoring schema and synthetic dataset
 
-The [schema migration](supabase/migrations/20261128150000_add_parcel_scoring_attributes.sql) added 18 scoring-related attributes to `public.parcels` and validation constraints for the new fields. It made the legacy `suitability_score` nullable and added nullable `min_area_m2` to `public.investment_requests`. The investment type constraint accepts `Industrial` and temporarily retains `Business` for backward compatibility.
+The [schema migration](supabase/migrations/20261128150000_add_parcel_scoring_attributes.sql) added 18 scoring-related attributes to `public.parcels` and validation constraints for the new fields. It made the legacy `suitability_score` nullable and added nullable `min_area_m2` to `public.investment_requests`. The investment type constraint accepts `Industrial` and temporarily retains `Business` for backward compatibility. Both temporary items were removed on 17.12.2026 (see *Scoring model, tests and usage measurement*).
 
 The [dataset migration](supabase/migrations/20261128150100_seed_demo_parcels_for_scoring.sql) enriched the 5 existing synthetic parcels and inserted 16 more.
 
@@ -136,9 +158,11 @@ The team applied the migrations manually through Supabase SQL Editor. The record
 
 ## Development roadmap
 
-1. Search logic, input validation, and error handling improvements are recorded in M3 above.
-2. Refine the data model where needed to support the next features.
-3. Implement a Parcel Details screen.
-4. Authenticated AI parcel analysis through the Supabase Edge Function is implemented in M3.
-5. AI functionality and failure handling were tested in M3. Independent Android verification of rate limiting remains open.
-6. Integrate documented, verifiable parcel data and make its source and verification status visible.
+Completed: search and validation (M3), authenticated AI parcel analysis (M3), deterministic scoring with tests, analysis and comparison views, usage measurement, schema clean-up.
+
+1. Navigation and a Parcel Details screen.
+2. A device capability that serves the product (location: parcels near me), with graceful handling of denied permission.
+3. Real-use evidence: usage statistics, user conversations and a letter of interest.
+4. Android APK, privacy text and product page.
+5. Independent Android verification of AI rate limiting.
+6. Later: documented, verifiable parcel data with visible source and verification status.

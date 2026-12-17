@@ -102,7 +102,7 @@ Kaluan **10 nga 10** kontrolle në telefon fizik Android. Ato mbuluan autentikim
 
 ### Skema e vlerësimit dhe të dhënat sintetike
 
-[Migrimi i skemës](supabase/migrations/20261128150000_add_parcel_scoring_attributes.sql) shtoi 18 atribute që lidhen me vlerësimin në `public.parcels` dhe kufizime për validimin e fushave të reja. Kolona ekzistuese `suitability_score` tani lejon `NULL`, ndërsa në `public.investment_requests` u shtua kolona `min_area_m2`, e cila gjithashtu lejon `NULL`. Kufizimi për llojin e investimit pranon kategorinë `Industrial` dhe ruan përkohësisht `Business` për përputhshmëri me versionet ekzistuese.
+[Migrimi i skemës](supabase/migrations/20261128150000_add_parcel_scoring_attributes.sql) shtoi 18 atribute që lidhen me vlerësimin në `public.parcels` dhe kufizime për validimin e fushave të reja. Kolona ekzistuese `suitability_score` tani lejon `NULL`, ndërsa në `public.investment_requests` u shtua kolona `min_area_m2`, e cila gjithashtu lejon `NULL`. Kufizimi për llojin e investimit pranon kategorinë `Industrial` dhe ruan përkohësisht `Business` për përputhshmëri me versionet ekzistuese. Të dyja elementet e përkohshme u hoqën më 17.12.2026 (shih seksionin për pastrimin e skemës).
 
 [Migrimi i të dhënave](supabase/migrations/20261128150100_seed_demo_parcels_for_scoring.sql) plotësoi atributet e 5 parcelave sintetike ekzistuese dhe shtoi 16 parcela të reja sintetike.
 
@@ -150,6 +150,19 @@ Migrimet u aplikuan manualisht përmes Supabase SQL Editor. Rezultatet e dokumen
 
 Të dhënat e panelit të Supabase përfaqësojnë një mostër të kufizuar vëzhgimi. Ato nuk mjaftojnë për të vlerësuar besueshmërinë e përgjithshme në prodhim.
 
+### Testet, matja e përdorimit dhe pastrimi i skemës (03.12 – 17.12.2026)
+
+- **Testet automatike.** U shtuan 37 teste me Jest (`jest-expo`) për logjikën e vlerësimit: formulat e faktorëve, 4 shembujt e zgjidhur të `KRITERET.md`, pranueshmëria, renditja dhe krahasimi. Ekzekutohen me `npm test`. Rezultati: **37/37 kaluan**.
+- **Matja e përdorimit.** U krijua tabela `public.usage_events` ([migrimi](supabase/migrations/20261217120000_create_usage_events.sql)). Aplikacioni regjistron `search`, `analysis_view`, `ai_explanation` dhe `comparison` përmes `src/lib/usage.ts`. RLS lejon përdoruesin vetëm të shtojë ngjarjet e veta; leximi, ndryshimi dhe fshirja nuk lejohen përmes API-së. Ruhen vetëm lloji i veprimit, lloji i investimit, komuna dhe ID-ja e parcelës. Statistikat llogariten me query-t e `supabase/usage_metrics.sql`.
+- **Pastrimi i skemës.** [Migrimi](supabase/migrations/20261217150000_remove_legacy_scoring_fields.sql) hoqi kolonën e vjetër `parcels.suitability_score` dhe vlerën `Business` për kërkesat e reja. Kërkesat ekzistuese me vlera të vjetra u ruajtën.
+
+| Kontrolli (17.12.2026) | Rezultati |
+|---|---|
+| Testet Jest | 37/37 kaluan |
+| Testet e sigurisë për `usage_events` (kopje lokale e PostgreSQL) | 12/12 kaluan |
+| Testet e migrimit të pastrimit (kopje lokale) dhe prova me `ROLLBACK` në Supabase | Kaluan; `parcels` ka 25 kolona |
+| Regjistrimi i ngjarjeve nga telefoni fizik | U regjistruan të katër llojet |
+
 ## 2. Kontributi i AI Agent
 
 Për implementimin është përdorur **Codex** si AI coding assistant.
@@ -163,7 +176,9 @@ Agjenti ka ndihmuar në:
 - Përgatitjen dhe ekzekutimin e kontrolleve të automatizuara dhe të simuluara.
 - Përditësimin e dokumentacionit teknik.
 
-Implementimi është kontrolluar përmes kontrollit të tipeve në TypeScript dhe testimit manual në telefon fizik. Ky deklarim akademik dokumenton përdorimin e Codex gjatë zhvillimit. Aplikacioni përdor Gemini gjatë ekzekutimit për të shpjeguar rezultatet e modelit determinist.
+Përveç Codex, është përdorur edhe **Claude** si asistent për modelin e vlerësimit (`KRITERET.md`), logjikën e vlerësimit dhe testet e saj, ekranet e analizës dhe të krahasimit, matjen e përdorimit dhe pastrimin e skemës. Ekipi i ka rishikuar dhe testuar të gjitha ndryshimet.
+
+Implementimi është kontrolluar përmes kontrollit të tipeve në TypeScript, testeve automatike dhe testimit manual në telefon fizik. Ky deklarim akademik dokumenton përdorimin e Codex dhe Claude gjatë zhvillimit. Aplikacioni përdor Gemini gjatë ekzekutimit për të shpjeguar rezultatet e modelit determinist.
 
 ## 3. Verifikimi dhe testimi
 
@@ -174,6 +189,7 @@ Implementimi është kontrolluar përmes kontrollit të tipeve në TypeScript dh
 - Konfirmimi i rekordit të ruajtur në Supabase Table Editor — verifikuar.
 - Filtrimi i parcelave sipas lokacionit, sipërfaqes dhe buxhetit — verifikuar në tre skenarë.
 - Shfaqja e gjendjes bosh për kërkimin e parcelave — verifikuar.
+- `npm test` (37 teste për logjikën e vlerësimit) — të gjitha kaluan.
 
 **Testime të pakonfirmuara në fazat e mëparshme:** buxheti i pavlefshëm, gabimet e rrjetit, funksionaliteti `retry`, sjellja e tastierës dhe testimi në iOS. Rezultatet e konfirmuara për M3 janë në tabelën e verifikimit të mësipërm.
 
@@ -186,5 +202,8 @@ Implementimi është kontrolluar përmes kontrollit të tipeve në TypeScript dh
 
 ## 5. Hapat e ardhshëm
 
-1. Përmirësimi i modelit të të dhënave për MVP.
-2. Integrimi i të dhënave të dokumentuara dhe të verifikueshme për parcelat.
+1. Navigimi dhe ekrani i detajeve të parcelës.
+2. Aftësia e telefonit: lokacioni ("parcelat afër meje"), me sjellje të mirë kur leja refuzohet.
+3. Dëshmia e përdorimit real: statistikat e përdorimit, bisedat me klientë dhe letra e interesit.
+4. APK-ja, teksti i privatësisë dhe faqja e produktit.
+5. Më vonë: integrimi i të dhënave të dokumentuara dhe të verifikueshme për parcelat.
