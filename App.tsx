@@ -19,6 +19,7 @@ import {
   View,
 } from 'react-native';
 import { supabase } from "./src/lib/supabase";
+import { logUsageEvent } from './src/lib/usage';
 import { rankParcels, type RankedParcel } from './src/lib/scoring/evaluate';
 import {
   BLOCKING_REASON_LABELS,
@@ -220,6 +221,12 @@ function InvestmentApp({ auth, isCurrentAuth }: {
       if (outcome.status === 'success') {
         if (controller.signal.aborted) return;
         explanationCache.current.set(explanationCacheKey(attempt.auth, selection), outcome.explanation);
+        logUsageEvent({
+          eventType: 'ai_explanation',
+          investmentType: resultSet.criteria.investmentType,
+          location: resultSet.criteria.location,
+          parcelId: selection.parcelId,
+        });
       }
 
       if (outcome.status === 'error' && outcome.retryAt !== undefined) {
@@ -258,11 +265,19 @@ function InvestmentApp({ auth, isCurrentAuth }: {
 
   const toggleCompare = (parcelId: string) => {
     if (!search || !isCurrentSearch(search)) return;
+    const adding = !comparedParcelIds.includes(parcelId);
     setComparedParcelIds((current) =>
       current.includes(parcelId)
         ? current.filter((id) => id !== parcelId)
         : [...current, parcelId].slice(-2)
     );
+    if (adding && comparedParcelIds.length >= 1) {
+      logUsageEvent({
+        eventType: 'comparison',
+        investmentType: search.criteria.investmentType,
+        location: search.criteria.location,
+      });
+    }
   };
 
   const fetchRequests = async () => {
@@ -323,6 +338,11 @@ function InvestmentApp({ auth, isCurrentAuth }: {
         criteria,
         status: 'success',
         rankedParcels: rankParcels((data ?? []) as unknown as Parcel[], criteria),
+      });
+      logUsageEvent({
+        eventType: 'search',
+        investmentType: criteria.investmentType,
+        location: criteria.location,
       });
     } catch (error) {
       if (isCurrentSearch(attempt)) {
@@ -742,9 +762,16 @@ function InvestmentApp({ auth, isCurrentAuth }: {
                       accessibilityRole="button"
                       onPress={() => {
                         if (isCurrentSearch(search)) {
-                          selectParcel(activeSelection.current?.parcelId === parcel.id
-                            ? null
-                            : { searchId: search.id, parcelId: parcel.id });
+                          const opening = activeSelection.current?.parcelId !== parcel.id;
+                          selectParcel(opening ? { searchId: search.id, parcelId: parcel.id } : null);
+                          if (opening) {
+                            logUsageEvent({
+                              eventType: 'analysis_view',
+                              investmentType: search.criteria.investmentType,
+                              location: search.criteria.location,
+                              parcelId: parcel.id,
+                            });
+                          }
                         }
                       }}
                       style={styles.analysisToggle}
